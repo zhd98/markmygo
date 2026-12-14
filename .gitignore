@@ -1,0 +1,15 @@
+# Binaries and build output
+/markmygo
+/markmygo.exe
+*.test
+dist/
+
+# Portable data (written next to the executable at runtime)
+/markmygo-data/
+portable.txt
+
+# Editor/OS noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

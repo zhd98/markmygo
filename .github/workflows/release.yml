@@ -1,0 +1,145 @@
+name: Release
+
+# Every push to main automatically builds and publishes a GitHub Release.
+# The version is derived from the run number: v0.1.<run_number>
+# (e.g. the first push becomes v0.1.1, the next v0.1.2, ...). No manual
+# tagging needed — the workflow creates the tag itself.
+
+on:
+  push:
+    branches: [main]
+
+# Serialize releases so version numbers never collide.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: build (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: windows, goarch: amd64, ext: ".exe" }
+          - { goos: windows, goarch: arm64, ext: ".exe" }
+          - { goos: linux, goarch: amd64, ext: "" }
+          - { goos: linux, goarch: arm64, ext: "" }
+          - { goos: darwin, goarch: amd64, ext: "" }
+          - { goos: darwin, goarch: arm64, ext: "" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve version
+        id: ver
+        run: |
+          echo "version=v0.1.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: Vet
+        run: go vet ./...
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+
+      - name: Build
+        run: >-
+          go build -trimpath
+          -ldflags "-s -w -X main.version=${{ steps.ver.outputs.version }}"
+          -o "dist/markmygo${{ matrix.ext }}" .
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+
+      - name: Stage portable bundle
+        run: |
+          set -euo pipefail
+          VER="${{ steps.ver.outputs.version }}"
+          if [ "${{ matrix.goos }}" = "darwin" ]; then
+            # Wrap in a minimal .app so double-clicking works; the data
+            # dir resolves beside the .app (see dataDir), keeping the
+            # bundle itself read-only-safe.
+            mkdir -p "dist/MarkMyGo.app/Contents/MacOS" "dist/MarkMyGo.app/Contents/Resources"
+            mv "dist/markmygo" "dist/MarkMyGo.app/Contents/MacOS/markmygo"
+            chmod +x "dist/MarkMyGo.app/Contents/MacOS/markmygo"
+            cat > "dist/MarkMyGo.app/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>MarkMyGo</string>
+            <key>CFBundleDisplayName</key><string>MarkMyGo</string>
+            <key>CFBundleIdentifier</key><string>dev.markmygo.app</string>
+            <key>CFBundleExecutable</key><string>markmygo</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>VER</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+            sed -i "s/<string>VER<\/string>/<string>${VER#v}<\/string>/" "dist/MarkMyGo.app/Contents/Info.plist"
+            touch portable-bundle.txt
+          else
+            touch "dist/portable.txt"
+          fi
+          printf 'MarkMyGo %s (%s/%s)\nPortable build: settings, recent files and backups are kept in ./markmygo-data next to the executable.\n' \
+            "$VER" "${{ matrix.goos }}" "${{ matrix.goarch }}" > dist/README.txt
+
+      - name: Pack portable archive
+        run: |
+          set -euo pipefail
+          VER="${{ steps.ver.outputs.version }}"
+          PKG="markmygo-${VER}-${{ matrix.goos }}-${{ matrix.goarch }}-portable"
+          mkdir -p "pkg/$PKG"
+          cp -r dist/. "pkg/$PKG"/
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            (cd "pkg/$PKG" && zip -r -q "../../$PKG.zip" .)
+            mv "$PKG.zip" .
+          else
+            (cd "pkg/$PKG" && tar czf "../../$PKG.tar.gz" .)
+            mv "$PKG.tar.gz" .
+          fi
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            markmygo-*-portable.zip
+            markmygo-*-portable.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: publish release
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd artifacts
+          (sha256sum *.zip *.tar.gz 2>/dev/null || true) > checksums.txt
+          cat checksums.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          # No tag_name input: the action derives the tag from the
+          # generated version below via `tag_name` fallback — set it
+          # explicitly from the run number.
+          tag_name: v0.1.${{ github.run_number }}
+          generate_release_notes: true
+          files: |
+            artifacts/*.zip
+            artifacts/*.tar.gz
+            artifacts/checksums.txt
