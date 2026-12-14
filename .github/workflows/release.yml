@@ -103,10 +103,8 @@ jobs:
           cp -r dist/. "pkg/$PKG"/
           if [ "${{ matrix.goos }}" = "windows" ]; then
             (cd "pkg/$PKG" && zip -r -q "../../$PKG.zip" .)
-            mv "$PKG.zip" .
           else
             (cd "pkg/$PKG" && tar czf "../../$PKG.tar.gz" .)
-            mv "$PKG.tar.gz" .
           fi
           ls -la
 
