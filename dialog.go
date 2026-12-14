@@ -30,8 +30,8 @@ func (a *app) fileNew() {
 }
 
 func (a *app) effectiveFolder() string {
-	if a.root != "" {
-		return a.root
+	if r := a.rootSig.Peek(); r != "" {
+		return r
 	}
 	if a.settings.LastFolder != "" {
 		return a.settings.LastFolder
@@ -75,16 +75,18 @@ func (a *app) folderOpen() {
 }
 
 func (a *app) openFolder(dir string) {
-	a.root = dir
-	a.expanded = map[string]bool{dir: true}
+	a.rootSig.Set(dir)
+	a.roots = scanChildren(dir)
+	a.rootsSig.Set(a.roots)
+	a.expanded.Clear()
+	a.expanded.Add(dir)
+	a.selPath.Set("")
 	a.settings.LastFolder = dir
 	a.rememberDir(dir)
 	a.settings.save()
-	a.bumpFiles()
 	a.status("Folder: " + dir)
 	// Open the first markdown file so the editor is not empty.
-	nodes := scanFolder(dir, a.expanded, "")
-	for _, n := range nodes {
+	for _, n := range a.roots {
 		if !n.IsDir {
 			a.openPath(n.Path)
 			break
@@ -119,7 +121,9 @@ func (a *app) rememberFile(path string) {
 	a.settings.save()
 }
 
-// openPath opens (or activates) the tab for path.
+// openPath opens (or activates) the tab for path. The tab is created
+// with its content already parsed, so the editor, toolbar and outline
+// all bind to the real document from the first frame.
 func (a *app) openPath(path string) {
 	for _, t := range a.tabs {
 		if t.Path == path {
@@ -132,13 +136,17 @@ func (a *app) openPath(path string) {
 		mygo.Dialog.Error("Open failed", err.Error())
 		return
 	}
-	t := a.newTab(path, "")
-	t.savedText = content
-	// Load through the markdown parser into the rich-text model.
-	txt := richtext.ParseMarkdown(content)
-	t.doc = richtext.NewDocument(txt)
-	t.dirty = false
-	t.Title = filepath.Base(path)
+	a.nextTabID++
+	t := &docTab{
+		ID:        a.nextTabID,
+		Path:      path,
+		Title:     filepath.Base(path),
+		dirtySig:  ui.NewSignal(false),
+		savedText: content,
+		doc:       richtext.NewDocument(richtext.ParseMarkdown(content)),
+	}
+	a.tabs = append(a.tabs, t)
+	a.syncTabs()
 	a.activate(t)
 	a.bumpFiles()
 	a.rememberFile(path)
@@ -173,11 +181,10 @@ func (a *app) saveTab(t *docTab) bool {
 		return false
 	}
 	t.savedText = md
-	t.dirty = false
+	t.setDirty(false)
 	t.Title = filepath.Base(t.Path)
 	a.updateTitle()
 	a.bumpFiles()
-	a.version.Set(a.version.Peek() + 1)
 	a.status("Saved " + t.Title)
 	return true
 }
@@ -221,7 +228,7 @@ func (a *app) closeCurrent() {
 // --- new/rename/delete in the file pane -------------------------------------
 
 func (a *app) newFileInRoot() {
-	dir := a.root
+	dir := a.rootSig.Peek()
 	if dir == "" {
 		dir = a.effectiveFolder()
 	}
@@ -253,7 +260,7 @@ func (a *app) newFolderIn(parent string) {
 			a.status("Could not create folder: " + err.Error())
 			return
 		}
-		a.expanded[p] = true
+		a.expanded.Add(p)
 		a.bumpFiles()
 	})
 }
@@ -285,8 +292,8 @@ func (a *app) doRename(path, name string) {
 			t.Path = newPath + t.Path[len(path):]
 		}
 	}
+	a.syncTabs()
 	a.bumpFiles()
-	a.version.Set(a.version.Peek() + 1)
 	a.status("Renamed to " + filepath.Base(newPath))
 }
 
@@ -304,16 +311,15 @@ func (a *app) deleteInPane(path string) {
 	}
 	// Close tabs inside the deleted path.
 	prefix := path + string(filepath.Separator)
-	for _, t := range append([]*docTab(nil), a.tabs...) {
+	kept := a.tabs[:0]
+	for _, t := range a.tabs {
 		if t.Path == path || strings.HasPrefix(t.Path, prefix) {
-			for i, x := range a.tabs {
-				if x == t {
-					a.tabs = append(a.tabs[:i], a.tabs[i+1:]...)
-					break
-				}
-			}
+			continue
 		}
+		kept = append(kept, t)
 	}
+	a.tabs = kept
+	a.syncTabs()
 	if err := deletePath(path); err != nil {
 		a.status("Delete failed: " + err.Error())
 		return
@@ -324,7 +330,6 @@ func (a *app) deleteInPane(path string) {
 		a.activate(a.current())
 	}
 	a.bumpFiles()
-	a.version.Set(a.version.Peek() + 1)
 	a.status("Deleted " + filepath.Base(path))
 }
 

@@ -11,22 +11,25 @@ func click(fn func()) func(*mygo.MenuItem, *mygo.Window) {
 
 // setupMenu installs the application menu. Role items route to the focused
 // rich-text editor automatically (undo/redo/cut/copy/paste, Format menu).
+// No Accelerators here: every shortcut is registered once in view() via
+// ui.Shortcut, so a keypress can never fire twice (which would make
+// toggles look dead).
 func (a *app) setupMenu() {
 	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 		{Role: mygo.RoleAppMenu},
 		{
 			Label: "File",
 			Submenu: []*mygo.MenuItem{
-				{Label: "New", Accelerator: "CmdOrCtrl+N", Click: click(a.fileNew)},
-				{Label: "Open…", Accelerator: "CmdOrCtrl+O", Click: click(a.fileOpen)},
-				{Label: "Open Folder…", Accelerator: "CmdOrCtrl+Shift+O", Click: click(a.folderOpen)},
+				{Label: "New", Click: click(a.fileNew)},
+				{Label: "Open…", Click: click(a.fileOpen)},
+				{Label: "Open Folder…", Click: click(a.folderOpen)},
 				{Type: mygo.MenuItemSeparator},
-				{Label: "Save", Accelerator: "CmdOrCtrl+S", Click: click(a.saveCurrent)},
-				{Label: "Save As…", Accelerator: "CmdOrCtrl+Shift+S", Click: click(a.saveCurrentAs)},
+				{Label: "Save", Click: click(a.saveCurrent)},
+				{Label: "Save As…", Click: click(a.saveCurrentAs)},
 				{Type: mygo.MenuItemSeparator},
 				{Label: "Export as HTML…", Click: click(a.exportHTML)},
 				{Type: mygo.MenuItemSeparator},
-				{Label: "Close Tab", Accelerator: "CmdOrCtrl+W", Click: click(a.closeCurrent)},
+				{Label: "Close Tab", Click: click(a.closeCurrent)},
 			},
 		},
 		{Role: mygo.RoleEditMenu},
@@ -34,13 +37,13 @@ func (a *app) setupMenu() {
 		{
 			Label: "View",
 			Submenu: []*mygo.MenuItem{
-				{Label: "Files Pane", Accelerator: "CmdOrCtrl+P", Click: click(a.toggleFiles)},
-				{Label: "Outline Pane", Accelerator: "CmdOrCtrl+Shift+L", Click: click(a.toggleOutline)},
+				{Label: "Files Pane", Click: click(a.toggleFiles)},
+				{Label: "Outline Pane", Click: click(a.toggleOutline)},
 				{Type: mygo.MenuItemSeparator},
-				{Label: "Find", Accelerator: "CmdOrCtrl+F", Click: click(func() { a.toggleFind(false) })},
-				{Label: "Find and Replace", Accelerator: "CmdOrCtrl+Alt+F", Click: click(func() { a.toggleFind(true) })},
+				{Label: "Find", Click: click(func() { a.toggleFind(false) })},
+				{Label: "Find and Replace", Click: click(func() { a.toggleFind(true) })},
 				{Type: mygo.MenuItemSeparator},
-				{Label: "Settings…", Accelerator: "CmdOrCtrl+,", Click: click(a.openSettings)},
+				{Label: "Settings…", Click: click(a.openSettings)},
 				{Label: "About MarkMyGo", Click: click(a.about)},
 			},
 		},

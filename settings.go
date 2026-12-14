@@ -60,18 +60,20 @@ func writable(dir string) bool {
 
 // settings is everything MarkMyGo persists between runs.
 type settings struct {
-	Theme       string   `json:"theme,omitempty"` // system|light|dark
-	FontFamily  string   `json:"fontFamily,omitempty"`
-	FontSize    float32  `json:"fontSize,omitempty"`
-	LineHeight  float32  `json:"lineHeight,omitempty"`
-	WordWrap    bool     `json:"wordWrap,omitempty"`
-	Recent      []string `json:"recent,omitempty"`
-	RecentDirs  []string `json:"recentDirs,omitempty"`
-	LastFolder  string   `json:"lastFolder,omitempty"`
-	ShowFiles   bool     `json:"showFiles"`
-	ShowOutline bool     `json:"showOutline"`
-	FocusMode   bool     `json:"focusMode,omitempty"`
-	Path        string   `json:"-"` // where settings.json lives
+	Theme        string   `json:"theme,omitempty"` // system|light|dark
+	FontFamily   string   `json:"fontFamily,omitempty"`
+	FontSize     float32  `json:"fontSize,omitempty"`
+	LineHeight   float32  `json:"lineHeight,omitempty"`
+	WordWrap     bool     `json:"wordWrap,omitempty"`
+	Recent       []string `json:"recent,omitempty"`
+	RecentDirs   []string `json:"recentDirs,omitempty"`
+	LastFolder   string   `json:"lastFolder,omitempty"`
+	ShowFiles    bool     `json:"showFiles"`
+	ShowOutline  bool     `json:"showOutline"`
+	FilesWidth   float32  `json:"filesWidth,omitempty"`
+	OutlineWidth float32  `json:"outlineWidth,omitempty"`
+	FocusMode    bool     `json:"focusMode,omitempty"`
+	Path         string   `json:"-"` // where settings.json lives
 }
 
 func (s *settings) themeSource() mygo.ThemeSource {
@@ -87,21 +89,82 @@ func (s *settings) themeSource() mygo.ThemeSource {
 
 func loadSettings() *settings {
 	s := &settings{
-		FontFamily:  "",
-		FontSize:    16,
-		LineHeight:  1.6,
-		ShowFiles:   true,
-		ShowOutline: true,
+		FontFamily:   "",
+		FontSize:     16,
+		LineHeight:   1.7,
+		ShowFiles:    true,
+		ShowOutline:  true,
+		FilesWidth:   260,
+		OutlineWidth: 220,
 	}
 	s.Path = filepath.Join(dataDir(), "settings.json")
+	// Unmarshal into a shadow struct so absent keys keep the defaults
+	// above (a plain Unmarshal would zero ShowFiles on a fresh file).
 	if b, err := os.ReadFile(s.Path); err == nil {
-		_ = json.Unmarshal(b, s)
+		var raw struct {
+			Theme        *string  `json:"theme"`
+			FontFamily   *string  `json:"fontFamily"`
+			FontSize     *float32 `json:"fontSize"`
+			LineHeight   *float32 `json:"lineHeight"`
+			WordWrap     *bool    `json:"wordWrap"`
+			Recent       []string `json:"recent"`
+			RecentDirs   []string `json:"recentDirs"`
+			LastFolder   *string  `json:"lastFolder"`
+			ShowFiles    *bool    `json:"showFiles"`
+			ShowOutline  *bool    `json:"showOutline"`
+			FilesWidth   *float32 `json:"filesWidth"`
+			OutlineWidth *float32 `json:"outlineWidth"`
+			FocusMode    *bool    `json:"focusMode"`
+		}
+		if json.Unmarshal(b, &raw) == nil {
+			if raw.Theme != nil {
+				s.Theme = *raw.Theme
+			}
+			if raw.FontFamily != nil {
+				s.FontFamily = *raw.FontFamily
+			}
+			if raw.FontSize != nil {
+				s.FontSize = *raw.FontSize
+			}
+			if raw.LineHeight != nil {
+				s.LineHeight = *raw.LineHeight
+			}
+			if raw.WordWrap != nil {
+				s.WordWrap = *raw.WordWrap
+			}
+			s.Recent = raw.Recent
+			s.RecentDirs = raw.RecentDirs
+			if raw.LastFolder != nil {
+				s.LastFolder = *raw.LastFolder
+			}
+			if raw.ShowFiles != nil {
+				s.ShowFiles = *raw.ShowFiles
+			}
+			if raw.ShowOutline != nil {
+				s.ShowOutline = *raw.ShowOutline
+			}
+			if raw.FilesWidth != nil {
+				s.FilesWidth = *raw.FilesWidth
+			}
+			if raw.OutlineWidth != nil {
+				s.OutlineWidth = *raw.OutlineWidth
+			}
+			if raw.FocusMode != nil {
+				s.FocusMode = *raw.FocusMode
+			}
+		}
 	}
 	if s.FontSize <= 0 {
 		s.FontSize = 16
 	}
 	if s.LineHeight <= 0 {
-		s.LineHeight = 1.6
+		s.LineHeight = 1.7
+	}
+	if s.FilesWidth < 180 || s.FilesWidth > 420 {
+		s.FilesWidth = 260
+	}
+	if s.OutlineWidth < 160 || s.OutlineWidth > 360 {
+		s.OutlineWidth = 220
 	}
 	return s
 }

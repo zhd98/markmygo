@@ -7,16 +7,16 @@ import (
 	"strings"
 )
 
-// --- file tree ---------------------------------------------------------------
+// --- file tree model ---------------------------------------------------------
 
-// fileNode is one row of the file pane: a folder or a markdown-ish file.
+// fileNode is one node of the file tree fed to ui.Tree. Kids are built
+// lazily per expansion by scanTree, so the widget only ever walks what
+// is visible.
 type fileNode struct {
-	Path     string
-	Name     string
-	IsDir    bool
-	Depth    int
-	Expanded bool
-	Hidden   bool // shown only when the filter matches (animals)
+	Path  string
+	Name  string
+	IsDir bool
+	Kids  []*fileNode // nil until scanned (folders)
 }
 
 // isMarkdownFile reports whether name looks like a note MarkMyGo edits.
@@ -28,57 +28,60 @@ func isMarkdownFile(name string) bool {
 	return false
 }
 
-// scanFolder builds the flat, depth-first row list for the file pane.
-// Folders come first, then files, both alphabetically. dot-folders are
-// skipped; files starting with "." are kept but dimmed by the view.
-func scanFolder(root string, expanded map[string]bool, filter string) []fileNode {
-	var out []fileNode
-	var walk func(dir string, depth int)
-	walk = func(dir string, depth int) {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return
-		}
-		var dirs, files []os.DirEntry
-		for _, e := range entries {
-			name := e.Name()
-			if e.IsDir() && strings.HasPrefix(name, ".") {
+// scanChildren lists dir's immediate children: folders first, then
+// markdown files, each alphabetically. Dot-folders are skipped; dot-files
+// are kept (they sort first, as in most file managers).
+func scanChildren(dir string) []*fileNode {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var dirs, files []*fileNode
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() {
+			if strings.HasPrefix(name, ".") {
 				continue
 			}
-			if e.IsDir() {
-				dirs = append(dirs, e)
-			} else if isMarkdownFile(name) {
-				files = append(files, e)
-			}
-		}
-		sort.Slice(dirs, func(i, j int) bool {
-			return strings.ToLower(dirs[i].Name()) < strings.ToLower(dirs[j].Name())
-		})
-		sort.Slice(files, func(i, j int) bool {
-			return strings.ToLower(files[i].Name()) < strings.ToLower(files[j].Name())
-		})
-		for _, e := range dirs {
-			p := filepath.Join(dir, e.Name())
-			out = append(out, fileNode{Path: p, Name: e.Name(), IsDir: true, Depth: depth, Expanded: expanded[p]})
-			if expanded[p] {
-				walk(p, depth+1)
-			}
-		}
-		for _, e := range files {
-			p := filepath.Join(dir, e.Name())
-			out = append(out, fileNode{Path: p, Name: e.Name(), Depth: depth})
+			dirs = append(dirs, &fileNode{Path: filepath.Join(dir, name), Name: name, IsDir: true})
+		} else if isMarkdownFile(name) {
+			files = append(files, &fileNode{Path: filepath.Join(dir, name), Name: name})
 		}
 	}
-	walk(root, 0)
-	if filter != "" {
-		f := strings.ToLower(filter)
-		kept := out[:0]
-		for _, n := range out {
-			if strings.Contains(strings.ToLower(n.Name), f) {
-				kept = append(kept, n)
+	byName := func(list []*fileNode) {
+		sort.Slice(list, func(i, j int) bool {
+			return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name)
+		})
+	}
+	byName(dirs)
+	byName(files)
+	return append(dirs, files...)
+}
+
+// ensureKids fills a folder node's children on first use.
+func (n *fileNode) ensureKids() {
+	if n.IsDir && n.Kids == nil {
+		n.Kids = scanChildren(n.Path)
+	}
+}
+
+// flattenTree walks the (partially built) tree depth-first, returning
+// every node at or above the expanded set — used by the filter search
+// and by openFolder's "first file" lookup.
+func flattenTree(roots []*fileNode, expanded map[string]bool) []*fileNode {
+	var out []*fileNode
+	var walk func(n *fileNode)
+	walk = func(n *fileNode) {
+		out = append(out, n)
+		if n.IsDir && expanded[n.Path] {
+			n.ensureKids()
+			for _, k := range n.Kids {
+				walk(k)
 			}
 		}
-		out = kept
+	}
+	for _, r := range roots {
+		walk(r)
 	}
 	return out
 }

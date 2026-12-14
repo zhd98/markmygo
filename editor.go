@@ -13,6 +13,25 @@ import (
 	"github.com/egoist/mygo/ui/richtext"
 )
 
+// bearTheme is the editor's look: generous paragraph spacing, swelling
+// headings, roomy code blocks. Zero fields inherit richtext.DefaultTheme.
+var bearTheme = &richtext.Theme{
+	ParagraphSpacing: 0.55,
+	Indent:           1.9,
+	Headings: [6]richtext.HeadingStyle{
+		{Size: 1.75, Weight: 700, Top: 1.15, Bottom: 0.45},
+		{Size: 1.35, Weight: 650, Top: 1.05, Bottom: 0.4},
+		{Size: 1.15, Weight: 700, Top: 0.95, Bottom: 0.35},
+		{Size: 1.05, Weight: 700, Top: 0.85, Bottom: 0.3},
+		{Size: 1.0, Weight: 700, Top: 0.8, Bottom: 0.3},
+		{Size: 0.95, Weight: 700, Top: 0.75, Bottom: 0.3},
+	},
+	CodeBlockPadding: [2]float32{0.9, 0.6},
+	CodeBlockRadius:  0.35,
+	TableSpacing:     0.8,
+	TableCellPadding: [2]float32{0.7, 0.45},
+}
+
 // --- editor -----------------------------------------------------------------
 
 func (a *app) editorFor(t *docTab) {
@@ -23,57 +42,64 @@ func (a *app) editorFor(t *docTab) {
 		Font:        a.settings.FontFamily,
 		FontSize:    a.settings.FontSize,
 		LineHeight:  a.settings.LineHeight,
+		Theme:       bearTheme,
 		OnChange: func() {
-			t.dirty = true
+			t.setDirty(true)
 			a.updateTitle()
-			// NOTE: do not bump a.version here — the editor pane keys off
-			// the active tab only, and rebuilding on every keystroke
-			// would reset the caret/IME. The outline and status bar read
-			// the document's own reactive state instead.
 		},
 		OnLinkCommand: func() { a.openLink(doc) },
 	}
-	richtext.Editor(doc, opts).Style(s.Grow(1), s.MinHeight(0))
-	// Find bar lives outside the editor rebuild: it follows the signal,
-	// so toggling it never recreates the editor widget.
-	ui.Show(a.findOpen.Get, func() { a.findBar(doc) })
+	// The page: borderless EditorBase on the window canvas with a wide,
+	// calm inset — the Bear/iA one-column sheet.
+	ui.Column().Style(s.Of(
+		s.Grow(1), s.MinHeight(0),
+		s.Padding(28, 56, 40, 56),
+		s.Background(s.Palette.Background),
+	)).Children(func() {
+		richtext.EditorBase(doc, opts).Style(s.Grow(1), s.MinHeight(0))
+	})
+	ui.Show(a.findOpen, func() { a.findBar(doc) })
 }
 
 // --- tab bar ----------------------------------------------------------------
 
 func (a *app) tabBar() {
-	ui.Row().Style(s.Of(barS, s.Padding(4, 8))).Children(func() {
-		for _, t := range a.tabs {
-			t := t
-			active := t.ID == a.activeID
-			st := s.Of(s.Padding(4, 10), s.NoShrink(true))
-			if active {
-				st = s.Of(st, s.Background(s.Palette.Accent.Alpha(0.18)))
+	ui.Row().Style(s.Of(
+		s.Padding(6, 12), s.Gap(2),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+	)).Children(func() {
+		ui.For(a.tabsSig, func(t *docTab) int { return t.ID }, func(t *docTab) {
+			isActive := t.ID == a.activeID.Peek()
+			st := s.Of(s.Padding(5, 10), s.NoShrink(true), s.Radius(6))
+			if isActive {
+				st = s.Of(st, s.Background(s.Palette.Background))
 			}
-			label := t.name()
-			if t.dirty {
-				label += " •"
-			}
-			ui.Button(label).Label(t.name()).Tooltip(t.Path).Style(st).OnClick(func() { a.activate(t) })
-			ui.Button("×").Label("Close tab").Tooltip("Close").Style(s.Padding(4, 6)).OnClick(func() { a.closeTab(t) })
-		}
-		ui.Button("+").Label("New tab").Tooltip("New document").OnClick(func() { a.fileNew() })
+			ui.Row().Style(st).Children(func() {
+				ui.Text(func() string {
+					name := t.name()
+					if t.dirtySig.Get() {
+						name += " •"
+					}
+					return name
+				}).Style(s.SingleLine(true)).OnClick(func() { a.activate(t) })
+				ghostBtn("×", "Close "+t.name(), func() { a.closeTab(t) })
+			})
+		})
+		ghostBtn("+", "New document", func() { a.fileNew() })
 	})
 }
 
 // --- toolbar ----------------------------------------------------------------
 
-func (a *app) toolbar() {
-	t := a.current()
-	if t == nil {
-		return
-	}
+func (a *app) toolbarFor(t *docTab) {
 	doc := t.doc
 	f := ui.NewMemoFunc(doc.Formatting, func(x, y richtext.Formatting) bool { return x == y })
-	tool := s.Of(s.Padding(4, 9), s.MinWidth(30), s.NoShrink(true))
-	toolOn := s.Background(s.Palette.Accent.Alpha(0.18))
+	tool := s.Of(s.Padding(4, 8), s.MinWidth(28), s.NoShrink(true), s.Radius(6),
+		s.Hover(s.Background(s.Palette.SurfaceHover)))
+	toolOn := s.Background(s.Palette.Accent.Alpha(0.16))
 	btn := func(label, tip string, on func(richtext.Formatting) bool, run func(), look s.Attr) ui.Element {
-		return ui.Button(label).Label(label).Tooltip(tip).OnClick(run).Style(s.Dynamic(func() s.Attr {
+		return ui.ButtonBase().Label(label).Tooltip(tip).OnClick(run).Style(s.Dynamic(func() s.Attr {
 			st := s.Of(tool, look)
 			if on != nil && on(f.Get()) {
 				st = s.Of(st, toolOn)
@@ -81,10 +107,13 @@ func (a *app) toolbar() {
 			return st
 		}))
 	}
-	divider := s.Of(s.Width(1), s.Height(20), s.Background(s.Palette.Border))
+	divider := s.Of(s.Width(1), s.Height(18), s.Background(s.Palette.Border), s.NoShrink(true))
 
-	ui.Row().Style(s.Of(barS, s.Gap(2))).Children(func() {
-		// Paragraph style.
+	ui.Row().Style(s.Of(
+		s.Padding(6, 12), s.Gap(2),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+	)).Children(func() {
 		names := map[int]string{0: "Body", 1: "Title", 2: "Heading", 3: "Subheading"}
 		levels := map[string]int{"Body": 0, "Title": 1, "Heading": 2, "Subheading": 3}
 		styleSig := ui.NewSignal("")
@@ -100,16 +129,17 @@ func (a *app) toolbar() {
 				doc.SetHeading(lv)
 			}
 		})
-		ui.Select(styleSig, []string{"Title", "Heading", "Subheading", "Body"}).Style(s.Width(120), s.NoShrink(true)).Label("Paragraph style")
+		ui.Select(styleSig, []string{"Title", "Heading", "Subheading", "Body"}).
+			Style(s.Width(118), s.NoShrink(true)).Label("Paragraph style")
 
 		ui.Box().Style(divider)
-		btn("B", "Bold (Ctrl+B)", func(fm richtext.Formatting) bool { return fm.Bold == richtext.FormatOn }, doc.ToggleBold, s.FontWeight(s.Bold))
-		btn("I", "Italic (Ctrl+I)", func(fm richtext.Formatting) bool { return fm.Italic == richtext.FormatOn }, doc.ToggleItalic, s.Italic(true))
-		btn("U", "Underline (Ctrl+U)", func(fm richtext.Formatting) bool { return fm.Underline == richtext.FormatOn }, doc.ToggleUnderline, s.Underline(true))
+		btn("B", "Bold", func(fm richtext.Formatting) bool { return fm.Bold == richtext.FormatOn }, doc.ToggleBold, s.FontWeight(s.Bold))
+		btn("I", "Italic", func(fm richtext.Formatting) bool { return fm.Italic == richtext.FormatOn }, doc.ToggleItalic, s.Italic(true))
+		btn("U", "Underline", func(fm richtext.Formatting) bool { return fm.Underline == richtext.FormatOn }, doc.ToggleUnderline, s.Underline(true))
 		btn("S", "Strikethrough", func(fm richtext.Formatting) bool { return fm.Strikethrough == richtext.FormatOn }, doc.ToggleStrikethrough, s.Strikethrough(true))
-		btn("</>", "Inline code", func(fm richtext.Formatting) bool { return fm.Code == richtext.FormatOn }, doc.ToggleCode, s.Attr{})
+		btn("`", "Inline code", func(fm richtext.Formatting) bool { return fm.Code == richtext.FormatOn }, doc.ToggleCode, s.Attr{})
 
-		linkBtn := btn("Link", "Link (Ctrl+K)", func(fm richtext.Formatting) bool { return fm.Link != "" }, func() { a.openLink(doc) }, s.Attr{})
+		linkBtn := btn("Link", "Link (⌘K)", func(fm richtext.Formatting) bool { return fm.Link != "" }, func() { a.openLink(doc) }, s.Attr{})
 		ui.Popover(linkBtn, a.linkOpen, func(panel ui.Element) {
 			ui.Row().Style(s.Gap(6)).Children(func() {
 				set := func() {
@@ -133,15 +163,15 @@ func (a *app) toolbar() {
 		}
 		btn("•", "Bulleted list", list(richtext.Bullets), func() { doc.ToggleList(richtext.Bullets) }, s.Attr{})
 		btn("1.", "Numbered list", list(richtext.Numbers), func() { doc.ToggleList(richtext.Numbers) }, s.Attr{})
-		btn("☐", "Task list", list(richtext.Tasks), func() { doc.ToggleList(richtext.Tasks) }, s.Attr{})
+		btn("☑", "Task list", list(richtext.Tasks), func() { doc.ToggleList(richtext.Tasks) }, s.Attr{})
 		btn("❝", "Quote", func(fm richtext.Formatting) bool { return fm.Paragraph.Quote }, doc.ToggleQuote, s.Attr{})
 		btn("{}", "Code block", func(fm richtext.Formatting) bool { return fm.Paragraph.CodeBlock }, doc.ToggleCodeBlock, s.Attr{})
 
 		ui.Box().Style(divider)
 		btn("Table", "Insert table", nil, func() { a.insertTable(doc) }, s.Attr{})
 		btn("Image", "Insert image…", nil, func() { a.insertImage(doc) }, s.Attr{})
-		btn("−", "Decrease font", nil, func() { a.adjustFont(-1) }, s.Attr{})
-		btn("+", "Increase font", nil, func() { a.adjustFont(1) }, s.Attr{})
+		btn("A−", "Smaller text", nil, func() { a.adjustFont(-1) }, s.Attr{})
+		btn("A+", "Larger text", nil, func() { a.adjustFont(1) }, s.Attr{})
 	})
 }
 
@@ -190,7 +220,8 @@ func (a *app) insertImage(doc *richtext.Document) {
 	a.status("Inserted " + filepath.Base(path))
 }
 
-// adjustFont changes the editor font size by delta steps (clamped).
+// adjustFont changes the editor font size by delta steps (clamped). The
+// editor rebuilds because FontSize is an EditorOptions value.
 func (a *app) adjustFont(delta int) {
 	a.settings.FontSize += float32(delta)
 	if a.settings.FontSize < 10 {
@@ -200,9 +231,12 @@ func (a *app) adjustFont(delta int) {
 		a.settings.FontSize = 32
 	}
 	a.settings.save()
-	a.version.Set(a.version.Peek() + 1)
+	a.bumpEditor()
 	a.status("Font size " + strconv.Itoa(int(a.settings.FontSize)))
 }
+
+// bumpEditor forces the editor pane's Dynamic to rebuild (font settings).
+func (a *app) bumpEditor() { a.activeID.Set(a.activeID.Peek()) }
 
 // --- find & replace ---------------------------------------------------------
 
@@ -218,16 +252,21 @@ func (a *app) toggleFind(withReplace bool) {
 }
 
 func (a *app) findBar(doc *richtext.Document) {
-	ui.Row().Style(s.Of(barS, s.Gap(6))).Children(func() {
+	ui.Row().Style(s.Of(
+		s.Padding(6, 12), s.Gap(6),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
+	)).Children(func() {
 		ui.SearchField(a.findQuery).Placeholder("Find…").OnSubmit(func() { a.findNext(doc, false) }).Label("Find").Style(s.Width(220))
-		ui.Button("↓").Label("Find next").Tooltip("Find next").OnClick(func() { a.findNext(doc, false) })
-		ui.Button("↑").Label("Find previous").Tooltip("Find previous").OnClick(func() { a.findNext(doc, true) })
-		if a.replaceOpen.Peek() {
+		ghostBtn("↓", "Find next", func() { a.findNext(doc, false) })
+		ghostBtn("↑", "Find previous", func() { a.findNext(doc, true) })
+		ui.Show(a.replaceOpen, func() {
 			ui.TextInput(a.replaceText).Placeholder("Replace…").Label("Replace").Style(s.Width(180))
 			ui.Button("Replace").OnClick(func() { a.replaceCurrent(doc) })
 			ui.Button("All").Tooltip("Replace all").OnClick(func() { a.replaceAll(doc) })
-		}
-		ui.Button("×").Label("Close find").Tooltip("Close find").OnClick(func() {
+		})
+		ui.Box().Style(s.Grow(1))
+		ghostBtn("×", "Close find", func() {
 			a.findOpen.Set(false)
 			a.replaceOpen.Set(false)
 		})
@@ -316,13 +355,15 @@ func (a *app) replaceCurrent(doc *richtext.Document) {
 		lo, hi = hi, lo
 	}
 	text := doc.Text().PlainText()
-	sel := string([]rune(text)[lo:hi])
+	runes := []rune(text)
+	if lo < 0 || hi > len(runes) {
+		return
+	}
+	sel := string(runes[lo:hi])
 	if sel == q {
 		doc.InsertText(rep)
-		a.findNext(doc, false)
-	} else {
-		a.findNext(doc, false)
 	}
+	a.findNext(doc, false)
 }
 
 func (a *app) replaceAll(doc *richtext.Document) {
@@ -337,12 +378,7 @@ func (a *app) replaceAll(doc *richtext.Document) {
 		a.status(fmt.Sprintf("“%s” not found", q))
 		return
 	}
-	// Replace via the rich text model so formats are preserved roughly:
-	// rebuild through ParseMarkdown is lossy; instead use document edits
-	// from the end backwards on plain offsets within an Edit.
 	doc.Edit(func(e *richtext.Edit) {
-		// Collect positions first (rune offsets × byte mapping handled by
-		// searching the plain text runes).
 		runes := []rune(text)
 		needle := []rune(q)
 		var positions []int
@@ -351,7 +387,6 @@ func (a *app) replaceAll(doc *richtext.Document) {
 				positions = append(positions, i)
 			}
 		}
-		// Apply back-to-front so earlier offsets stay valid.
 		for i := len(positions) - 1; i >= 0; i-- {
 			p := positions[i]
 			e.ReplaceString(p, p+len(needle), rep, richtext.Attributes{})

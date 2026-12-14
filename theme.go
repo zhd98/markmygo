@@ -51,7 +51,7 @@ func (a *app) openSettings() {
 						a.settings.WordWrap = wrap.Peek()
 						a.settings.save()
 						mygo.Theme.SetSource(a.settings.themeSource())
-						a.version.Set(a.version.Peek() + 1)
+						a.bumpEditor()
 						a.status("Settings saved")
 						win.Destroy()
 					})
